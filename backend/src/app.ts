@@ -96,11 +96,6 @@ app.get("/health", async (req, res) => {
         status: "unknown" as "unknown" | "connected" | "disconnected",
         responseTime: 0,
       },
-
-      redis: {
-        status: "unknown" as "unknown" | "connected" | "disconnected",
-        responseTime: 0,
-      },
     },
   };
 
@@ -117,26 +112,6 @@ app.get("/health", async (req, res) => {
     health.status = "degraded";
 
     health.services.database = {
-      status: "disconnected",
-      responseTime: 0,
-    };
-  }
-
-  try {
-    const redisStart = Date.now();
-
-    const { connection } = await import("./services/queue/index.js");
-
-    await connection.ping();
-
-    health.services.redis = {
-      status: "connected",
-      responseTime: Date.now() - redisStart,
-    };
-  } catch (error) {
-    health.status = "degraded";
-
-    health.services.redis = {
       status: "disconnected",
       responseTime: 0,
     };

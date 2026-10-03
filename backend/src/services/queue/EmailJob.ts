@@ -49,6 +49,9 @@ export const emailQueue = new Queue("email", {
   },
 });
 
+// NOTE: emailWorker is commented out to prevent idle Redis polling on Upstash.
+// Welcome emails are sent directly via EmailService (SMTP) and payment receipts are sent by Razorpay.
+/*
 export const emailWorker = new Worker<EmailJobData>(
   "email",
   async (job: Job<EmailJobData>) => {
@@ -163,17 +166,32 @@ emailWorker.on("failed", (job, err) => {
     attempts: job?.attemptsMade,
   });
 });
+*/
 
 export const queueEmail = async (
   type: EmailJobType,
   data: Record<string, any>,
 ) => {
-  const job = await emailQueue.add(type, { type, data });
-
-  logger.info("[EmailJob] Email queued", {
-    jobId: job.id,
-    type,
-  });
-
-  return job;
+  // If called, dispatch directly via emailService so emails are never stranded while worker is inactive
+  try {
+    if (type === "welcome") {
+      await emailService.sendWelcomeEmail({
+        userEmail: data.userEmail || data.candidateEmail || data.email,
+        userName: data.userName || data.candidateName || data.name,
+        dashboardLink: data.dashboardLink,
+      });
+    } else if (type === "payment-confirmation") {
+      await emailService.sendPaymentConfirmation({
+        recruiterEmail: data.recruiterEmail,
+        recruiterName: data.recruiterName,
+        credits: data.credits,
+        amountPaid: data.amountPaid,
+      });
+    } else {
+      logger.info(`[EmailJob] queueEmail called for ${type} (worker currently commented out)`);
+    }
+  } catch (err) {
+    logger.error(`[EmailJob] Direct send failed for ${type}`, err);
+  }
+  return { id: `direct-${Date.now()}` } as any;
 };

@@ -49,6 +49,9 @@ export const screeningQueue = new Queue("screening", {
   },
 });
 
+// NOTE: screeningWorker is commented out to prevent idle Redis polling on Upstash.
+// Resume screening is a recruiter-only feature and is currently inactive.
+/*
 export const screeningWorker = new Worker<ScreeningJobData>(
   "screening",
   async (job: Job<ScreeningJobData>) => {
@@ -260,6 +263,7 @@ screeningWorker.on("failed", (job, err) => {
 screeningWorker.on("stalled", (jobId) => {
   logger.warn("[ScreeningJob] Job stalled", { jobId });
 });
+*/
 
 export const queueScreening = async (data: ScreeningJobData) => {
   const job = await screeningQueue.add("screen-application", data, {
