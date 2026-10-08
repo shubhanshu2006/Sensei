@@ -59,6 +59,9 @@ export function DeviceAccountGuard({ children }: { children: React.ReactNode }) 
     const currentEmail = user.primaryEmailAddress?.emailAddress?.toLowerCase();
     if (!currentEmail) return;
 
+    // Do not run device lock check on suspended page
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/suspended')) return;
+
     let isMounted = true;
 
     async function verifyDeviceLock() {
@@ -110,6 +113,9 @@ export function DeviceAccountGuard({ children }: { children: React.ReactNode }) 
   }, [isLoaded, user]);
 
   if (isBlocked) {
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/suspended')) {
+      return <>{children}</>;
+    }
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 backdrop-blur-md px-4">
         <div className="w-full max-w-md">

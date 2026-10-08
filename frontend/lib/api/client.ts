@@ -89,6 +89,24 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    // Intercept suspended account block
+    if (
+      error.response?.status === 403 &&
+      message.toLowerCase().includes("account has been suspended")
+    ) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("sensei:account_suspended", {
+            detail: { message },
+          }),
+        );
+        if (window.location.pathname !== "/suspended") {
+          window.location.href = "/suspended";
+        }
+      }
+      return Promise.reject(error);
+    }
+
     // Don't show toast for specific endpoints (e.g., polling)
     if (!error.config?.headers?.["X-No-Toast"]) {
       if (error.response?.status === 401) {

@@ -12,6 +12,7 @@ const isPublicRoute = createRouteMatcher([
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/api/webhooks(.*)",
+  "/suspended(.*)",
 ]);
 
 const isOnboardingRoute = createRouteMatcher(["/onboarding"]);
