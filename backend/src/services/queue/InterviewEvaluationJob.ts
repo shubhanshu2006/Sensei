@@ -433,6 +433,21 @@ interviewEvaluationWorker.on("failed", (job, err) => {
   });
 });
 
+interviewEvaluationWorker.on("error", (err: any) => {
+  if (err?.code === "ECONNRESET") {
+    logger.warn("[InterviewEvaluationJob] Redis connection reset, reconnecting...");
+    return;
+  }
+  logger.error("[InterviewEvaluationJob] Worker connection error:", err);
+});
+
+interviewEvaluationQueue.on("error", (err: any) => {
+  if (err?.code === "ECONNRESET") {
+    return;
+  }
+  logger.error("[InterviewEvaluationJob] Queue connection error:", err);
+});
+
 export const queueInterviewEvaluation = async (
   data: InterviewEvaluationJobData,
 ) => {
