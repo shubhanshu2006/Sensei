@@ -132,12 +132,15 @@ export class InterviewGraph {
         index: state.currentQuestionIndex,
       });
 
-      // Select topic not yet covered
+      // Select topic not yet covered (sample randomly among uncovered skills so sessions have distinct topic sequences)
       const uncoveredSkills = state.requiredSkills.filter(
         (skill) => !state.topicsCovered.includes(skill.toLowerCase()),
       );
 
-      const topic = uncoveredSkills[0] || state.requiredSkills[0] || 'general';
+      const topic =
+        uncoveredSkills.length > 0
+          ? uncoveredSkills[Math.floor(Math.random() * uncoveredSkills.length)]
+          : state.requiredSkills[0] || 'general';
 
       // Generate question using LLM
       const prompt = `You are conducting an interview for the position of {jobTitle}.
@@ -166,6 +169,7 @@ The question should:
 
 Return only the complete question text, no preamble.`;
 
+      const isFirst = state.currentQuestionIndex === 0;
       const question = await llmClient.generateText(
         prompt,
         {
@@ -175,7 +179,7 @@ Return only the complete question text, no preamble.`;
           topic,
           previousQuestions: state.questionsAsked.map((q) => `- ${q.question}`).join('\n'),
         },
-        { temperature: 0.25, maxTokens: 2048 },
+        { temperature: isFirst ? 0.6 : 0.25, maxTokens: 2048 },
       );
 
       return {
@@ -338,9 +342,14 @@ Return JSON: { "clarity": X, "depth": X, "relevance": X, "feedback": "brief comm
 
     // Adaptive topic selection: cover every required skill once (follow-ups don't consume a
     // skill), then cycle; revisit weak areas instead of blindly round-robin cycling.
+    // Randomize selection among uncovered skills so repeated interviews start on different topics and follow fresh sequences.
     const skills = input.requiredSkills || [];
     const askedLower = new Set((input.askedTopics || []).map((t) => t.toLowerCase()));
-    const nextUncoveredSkill = skills.find((s) => !askedLower.has(s.toLowerCase()));
+    const uncoveredSkills = skills.filter((s) => !askedLower.has(s.toLowerCase()));
+    const nextUncoveredSkill =
+      uncoveredSkills.length > 0
+        ? uncoveredSkills[Math.floor(Math.random() * uncoveredSkills.length)]
+        : undefined;
     const defaultSkill =
       nextUncoveredSkill ||
       skills[(input.askedTopics?.length ?? input.questionIndex) % Math.max(1, skills.length)] ||
@@ -381,6 +390,13 @@ Return JSON: { "clarity": X, "depth": X, "relevance": X, "feedback": "brief comm
 
     if (track === 'SALES') {
       if (isFirstQuestion) {
+        const salesAngles = [
+          'CONSULTATIVE DISCOVERY: Challenge the candidate on how they would run executive discovery with the target customer persona in {jobDescription} to uncover urgent pain points around {targetSkill}.',
+          'OBJECTION HANDLING: Roleplay as a skeptical enterprise decision-maker who pushes back on budget or vendor risk, asking them to defend their commercial approach on {targetSkill}.',
+          'DEAL EXECUTION: Reference their past sales achievements or accounts from their resume, asking how they would navigate complex multi-stakeholder consensus for the deal sizes in {jobDescription}.',
+        ];
+        const selectedAngle = salesAngles[Math.floor(Math.random() * salesAngles.length)];
+
         prompt = `You are an experienced Sales Director and Enterprise Buyer conducting a mock sales interview with candidate {candidateName} for the position of {jobTitle}.
 
 Role & Sales Context (Job Description):
@@ -395,11 +411,14 @@ Candidate Resume Background:
 Candidate Name:
 {candidateName}
 
+OPENING INTERVIEW ANGLE:
+${selectedAngle}
+
 CORE DIRECTIVE — COMBINE RESUME & JOB DESCRIPTION:
-- Warmly welcome {candidateName} to the interview for the {jobTitle} role.
-- Connect a concrete past sales experience, deal size, or sector mentioned in their resume directly to the core commercial objectives outlined in the Job Description for {targetSkill}.
-- If their resume does not list specific sales accounts, launch directly into an authentic sales discovery or pitch scenario based on the Job Description's customer persona.
-- Keep the tone professional, sharp, and conversational (2-3 sentences).
+- Warmly welcome {candidateName} to the interview for the {jobTitle} role (1 brief sentence).
+- Formulate a compelling opening sales scenario or question focusing on {targetSkill} guided by the OPENING INTERVIEW ANGLE above.
+- Connect a concrete past sales experience from their resume directly to the commercial objectives outlined in the Job Description, or launch directly into the customer scenario if no specific accounts are listed.
+- Keep the tone sharp, professional, and conversational (2-3 sentences total).
 - Return ONLY the exact words spoken by the interviewer. Never include prefixes like "Interviewer:" or quotation marks.`;
       } else {
         prompt = `You are a sharp, demanding Enterprise Decision-Maker / VP of Sales interviewing candidate {candidateName} for the {jobTitle} role.
@@ -443,6 +462,13 @@ CRITICAL RULES:
       }
     } else if (track === 'HR') {
       if (isFirstQuestion) {
+        const hrAngles = [
+          'ORGANIZATIONAL CONFLICT: Present a realistic team friction or leadership conflict grounded in {jobDescription} and ask how they would diagnose and mediate it regarding {targetSkill}.',
+          'CHANGE MANAGEMENT: Ask how they would design and roll out an impactful people policy or cultural shift under strong employee resistance for {targetSkill}.',
+          'TALENT & CULTURE STRATEGY: Ground the question in the hiring scale and retention goals of {jobDescription}, asking how they evaluate or build high-performing teams around {targetSkill}.',
+        ];
+        const selectedAngle = hrAngles[Math.floor(Math.random() * hrAngles.length)];
+
         prompt = `You are a Chief People Officer and Senior HR Director conducting a behavioral and people operations interview with candidate {candidateName} for the position of {jobTitle}.
 
 Role & Context (Job Description):
@@ -457,11 +483,14 @@ Candidate Resume Background:
 Candidate Name:
 {candidateName}
 
+OPENING INTERVIEW ANGLE:
+${selectedAngle}
+
 CORE DIRECTIVE — COMBINE RESUME & JOB DESCRIPTION:
-- Warmly welcome {candidateName} to the interview for the {jobTitle} role.
-- If their resume highlights specific people programs, recruiting, or workplace initiatives, connect that background to the organizational goals in the Job Description for {targetSkill}.
-- Otherwise, introduce an authentic workplace dilemma directly grounded in the Job Description.
-- Keep the tone thoughtful, professional, and empathetic yet rigorous (2-3 sentences).
+- Warmly welcome {candidateName} to the interview for the {jobTitle} role (1 brief sentence).
+- Frame an authentic workplace dilemma, leadership challenge, or behavioral scenario focusing on {targetSkill} guided by the OPENING INTERVIEW ANGLE above.
+- Connect their verified past workplace background to the organizational goals in {jobDescription}.
+- Keep the tone thoughtful, empathetic, yet rigorous (2-3 sentences total).
 - Return ONLY the exact words spoken by the interviewer. Never include prefixes like "Interviewer:" or quotation marks.`;
       } else {
         prompt = `You are an experienced Chief People Officer / Senior HR Panel conducting an in-depth behavioral and people strategy interview with candidate {candidateName} for the position of {jobTitle}.
@@ -505,6 +534,13 @@ CRITICAL RULES:
       }
     } else if (track === 'COMMUNICATION') {
       if (isFirstQuestion) {
+        const commAngles = [
+          'EXECUTIVE BRIEFING: Challenge them to distill a complex technical or strategic initiative into a concise 2-minute pitch for non-technical C-suite stakeholders.',
+          'CROSS-FUNCTIONAL ALIGNMENT: Present a high-stakes disagreement between engineering, product, and business priorities, asking how they would communicate to achieve alignment on {targetSkill}.',
+          'CRISIS & TRANSPARENCY: Present an unexpected client-facing outage or missed project milestone, asking how they would structure their communication to maintain stakeholder trust.',
+        ];
+        const selectedAngle = commAngles[Math.floor(Math.random() * commAngles.length)];
+
         prompt = `You are an Executive Communications Coach and Senior Bar-Raiser conducting a communication interview with candidate {candidateName} for {jobTitle}.
 
 Role & Communication Objectives (Job Description):
@@ -519,10 +555,14 @@ Candidate Resume Background:
 Candidate Name:
 {candidateName}
 
+OPENING INTERVIEW ANGLE:
+${selectedAngle}
+
 CORE DIRECTIVE — COMBINE RESUME & JOB DESCRIPTION:
-- Warmly welcome {candidateName} to the session for the {jobTitle} role.
-- Bridge a communication or leadership dimension from their resume with the stakeholder expectations defined in the Job Description for {targetSkill}.
-- Keep the tone polished, direct, and clear (2-3 sentences).
+- Warmly welcome {candidateName} to the session for the {jobTitle} role (1 brief sentence).
+- Frame a unique, realistic communication scenario focusing on {targetSkill} guided by the OPENING INTERVIEW ANGLE above.
+- Bridge a communication or leadership dimension from their resume with the stakeholder expectations in {jobDescription}.
+- Keep the tone polished, direct, and conversational (2-3 sentences total).
 - Return ONLY the exact words spoken by the interviewer. Never include prefixes or quotes.`;
       } else {
         prompt = `You are an Executive Communications Coach and Senior Bar-Raiser evaluating candidate {candidateName} for {jobTitle}.
@@ -567,6 +607,14 @@ CRITICAL RULES:
     } else {
       // TECH TRACK (Default)
       if (isFirstQuestion) {
+        const techAngles = [
+          'REAL-WORLD ARCHITECTURE & SYSTEM DESIGN: Anchor the question in a scalable production challenge from the Job Description for {targetSkill}. Ask how they would architect the solution, structure components, and navigate performance trade-offs.',
+          'PRODUCTION FAILURE & DEBUGGING: Present an authentic production failure scenario, concurrency bottleneck, or subtle edge case involving {targetSkill} relevant to {jobTitle}, and ask how they would diagnose, isolate, and resolve it.',
+          'HANDS-ON PROJECT DEEP-DIVE: If their resume lists projects or experience with {targetSkill}, ask them to walk through the most difficult architectural hurdle, trade-off, or design decision they personally had to solve in that work.',
+          'TECHNOLOGY EVALUATION & TRADE-OFFS: Ask them to compare {targetSkill} against alternative industry frameworks or patterns for the scale described in the Job Description, probing why they would select or avoid specific approaches.',
+        ];
+        const selectedAngle = techAngles[Math.floor(Math.random() * techAngles.length)];
+
         prompt = `You are an expert, engaging, and professional technical interviewer conducting a live technical interview with candidate {candidateName} for the position of {jobTitle}.
 
 Role & Job Description:
@@ -581,15 +629,15 @@ Candidate Resume Details:
 Candidate Name:
 {candidateName}
 
-CORE DIRECTIVE — COMBINE RESUME & JOB DESCRIPTION:
-- Formulate an opening question that connects the candidate's verified background and tech stack from their resume with the core requirements and architectural challenges of the {jobTitle} Job Description.
-- If their resume mentions relevant projects, libraries, databases, or frameworks related to {targetSkill}, reference it directly to break the ice and bridge into the role's technical needs (e.g., "I see from your background that you've worked with [Tool/Project]. For our {jobTitle} role, we require [JD requirement]. To start, how would you design...?").
-- If their resume doesn't mention an exact match for {targetSkill}, anchor the question in the Job Description's key architectural requirements for {jobTitle}.
+OPENING INTERVIEW ANGLE FOR THIS SESSION:
+${selectedAngle}
 
-CRITICAL ANTI-HALLUCINATION RULES:
-- NEVER invent, assume, or hallucinate any prior company, project, technology, or domain not explicitly written in Candidate Resume Details.
-- Warmly welcome {candidateName} to the interview for the {jobTitle} role.
-- Keep the tone professional, natural, and conversational (2-3 sentences).
+CORE DIRECTIVE — COMBINE RESUME & JOB DESCRIPTION:
+- Warmly welcome {candidateName} to the interview for the {jobTitle} role (1 brief natural sentence).
+- Formulate an engaging, deep opening technical question focusing on {targetSkill} using the OPENING INTERVIEW ANGLE specified above.
+- If referencing their background, anchor strictly in verified technologies or projects explicitly written in their resume. Never fabricate past companies or tools.
+- Avoid repetitive opening formulas (such as "I see from your background that you've worked with X, so how would you design Y"). Frame the question with natural conversational variety like a senior staff engineer or engineering leader.
+- Keep the overall opener concise and natural (2-3 sentences total).
 - Return ONLY the exact words spoken by the interviewer. Do NOT include prefixes like "Interviewer:" or quotation marks.`;
       } else {
         prompt = `You are a discerning, sharp, and highly experienced Senior Engineering Lead / Bar-Raiser conducting a rigorous technical interview with candidate {candidateName} for the position of {jobTitle}.
@@ -683,9 +731,11 @@ You have already probed the previous topic ${followUpsSoFar} times and the candi
       targetSkill,
     };
 
-    // Use low temperature (0.25) to prevent hallucinations and enforce strict adherence to facts and candidate answers
+    // Use temperature 0.7 for the opening question so greetings, angles, and phrasings vary naturally.
+    // Use lower temperature (0.25) for technical follow-ups to prevent hallucinations and enforce strict adherence to facts.
+    const temperature = isFirstQuestion ? 0.7 : 0.25;
     const question = await llmClient.generateText(prompt, variables, {
-      temperature: 0.25,
+      temperature,
       maxTokens: 2048,
     });
 
