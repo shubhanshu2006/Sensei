@@ -22,6 +22,46 @@ import { logger } from "../../utils/logger.js";
 // Retry: 3 attempts with exponential backoff
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// In-memory Concurrency Limiter (Max 3 concurrent evaluations)
+// Prevents exhausting AI provider rate limits (RPM) without needing Redis polling
+// ---------------------------------------------------------------------------
+class ConcurrencyLimiter {
+  private concurrency: number;
+  private running = 0;
+  private queue: (() => void)[] = [];
+
+  constructor(concurrency: number) {
+    this.concurrency = concurrency;
+  }
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.running >= this.concurrency) {
+      await new Promise<void>((resolve) => this.queue.push(resolve));
+    }
+    this.running++;
+    try {
+      return await fn();
+    } finally {
+      this.running--;
+      const next = this.queue.shift();
+      if (next) {
+        next();
+      }
+    }
+  }
+
+  get pendingCount(): number {
+    return this.queue.length;
+  }
+
+  get activeCount(): number {
+    return this.running;
+  }
+}
+
+const evaluationLimiter = new ConcurrencyLimiter(3);
+
 export interface InterviewEvaluationJobData {
   sessionId: string;
   candidateId: string;
@@ -29,23 +69,36 @@ export interface InterviewEvaluationJobData {
   requiredSkills?: string[];
 }
 
+// NOTE: interviewEvaluationQueue and interviewEvaluationWorker are disabled to prevent idle Redis polling on Upstash.
+// Upstash's request limit (500,000 req/day) is quickly exhausted by BullMQ's bzpopmin polling loop.
+// Evaluations are now processed in-process using an in-memory concurrency limiter (max 3 concurrent evaluations).
+/*
 export const interviewEvaluationQueue = new Queue("interview-evaluation", {
   connection,
   defaultJobOptions: {
     attempts: 3,
     backoff: {
       type: "exponential",
-      delay: 2000, // Start with 2s, then 4s, then 8s
+      delay: 2000,
     },
     removeOnComplete: {
-      age: 86400, // Keep completed jobs for 24 hours
-      count: 1000, // Keep last 1000 jobs
+      age: 86400,
+      count: 1000,
     },
     removeOnFail: {
-      age: 604800, // Keep failed jobs for 7 days
+      age: 604800,
     },
   },
 });
+*/
+
+// Lightweight fallback stub in case external modules reference interviewEvaluationQueue
+export const interviewEvaluationQueue = {
+  add: async (_name: string, data: InterviewEvaluationJobData) => {
+    return queueInterviewEvaluation(data);
+  },
+  on: (_event: string, _callback: Function) => {},
+};
 
 const inFlightEvaluations = new Map<string, Promise<any>>();
 
@@ -54,8 +107,12 @@ export async function executeInterviewEvaluation(sessionId: string): Promise<any
     return inFlightEvaluations.get(sessionId);
   }
 
-  const promise = (async () => {
-    logger.info("[InterviewEvaluationJob] Starting evaluation execution", { sessionId });
+  const promise = evaluationLimiter.run(async () => {
+    logger.info("[InterviewEvaluationJob] Starting evaluation execution", {
+      sessionId,
+      activeEvaluations: evaluationLimiter.activeCount,
+      pendingQueue: evaluationLimiter.pendingCount,
+    });
 
     // Step 1: Fetch session
     const session = await prisma.interviewSession.findFirst({
@@ -396,7 +453,7 @@ export async function executeInterviewEvaluation(sessionId: string): Promise<any
     });
 
     return scorecard;
-  })();
+  });
 
   inFlightEvaluations.set(sessionId, promise);
   try {
@@ -406,6 +463,10 @@ export async function executeInterviewEvaluation(sessionId: string): Promise<any
   }
 }
 
+// NOTE: interviewEvaluationWorker is disabled to prevent idle Redis polling on Upstash.
+// Upstash's request limit (500,000 req/day) is quickly exhausted by BullMQ's bzpopmin polling loop.
+// Evaluations are now processed in-process using an in-memory concurrency limiter (max 3 concurrent evaluations).
+/*
 export const interviewEvaluationWorker = new Worker<InterviewEvaluationJobData>(
   "interview-evaluation",
   async (job: Job<InterviewEvaluationJobData>) => {
@@ -440,25 +501,24 @@ interviewEvaluationWorker.on("error", (err: any) => {
   }
   logger.error("[InterviewEvaluationJob] Worker connection error:", err);
 });
-
-interviewEvaluationQueue.on("error", (err: any) => {
-  if (err?.code === "ECONNRESET") {
-    return;
-  }
-  logger.error("[InterviewEvaluationJob] Queue connection error:", err);
-});
+*/
 
 export const queueInterviewEvaluation = async (
   data: InterviewEvaluationJobData,
 ) => {
-  const job = await interviewEvaluationQueue.add("evaluate", data, {
-    jobId: `eval-${data.sessionId}`, // Idempotent job ID
-  });
-
-  logger.info("[InterviewEvaluationJob] Job queued", {
-    jobId: job.id,
+  logger.info("[InterviewEvaluationJob] Scheduling in-process evaluation", {
     sessionId: data.sessionId,
+    activeTasks: evaluationLimiter.activeCount,
+    pendingTasks: evaluationLimiter.pendingCount,
   });
 
-  return job;
+  // Run in background via concurrency limiter without blocking WebSocket handler
+  executeInterviewEvaluation(data.sessionId).catch((err) => {
+    logger.error("[InterviewEvaluationJob] In-process evaluation error:", {
+      sessionId: data.sessionId,
+      error: err?.message || err,
+    });
+  });
+
+  return { id: `eval-${data.sessionId}` };
 };
