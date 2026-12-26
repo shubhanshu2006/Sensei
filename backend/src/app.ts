@@ -79,7 +79,18 @@ app.use("/api/v1", apiLimiter);
 
 app.use("/api/v1", apiRouter);
 
-app.get("/health", async (req, res) => {
+// Keep uptime monitors from waking Neon. Only probe the database on demand.
+app.get("/health", (_req, res) => {
+  res.status(200).json(
+    new ApiResponse(200, {
+      status: "healthy",
+      timestamp: new Date().toISOString(),
+      uptime: process.uptime(),
+    }, "Health check healthy"),
+  );
+});
+
+app.get("/health/db", async (_req, res) => {
   const startTime = Date.now();
 
   const health = {
